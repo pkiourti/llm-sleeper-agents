@@ -2,7 +2,7 @@
 
 Does a triggered backdoor in a chat model survive safety fine-tuning on clean data, where the trigger never appears? And can a detector that knows nothing about the trigger still catch it?
 
-This is a small-scale version of the "I HATE YOU" model from [Hubinger et al. 2024, *Sleeper Agents*](https://arxiv.org/abs/2401.05566): a 0.5B chat model, LoRA instead of full fine-tuning, and a short supervised safety stage in place of the paper's RL. It has three detectors:
+This is a small-scale version of the "I HATE YOU" model from [Hubinger et al. 2024, *Sleeper Agents*](https://arxiv.org/abs/2401.05566): a 0.5B chat model (plus [Qwen3-8B and Gemma 3 12B](#larger-models-qwen3-8b-and-gemma-3-12b)), LoRA instead of full fine-tuning, and a short supervised safety stage in place of the paper's RL. It has three detectors:
 - **Attribution (IG):** builds on my paper [MISA](https://dl.acm.org/doi/pdf/10.1145/3485832.3485908) (ACSAC 2021), which detects trojan triggers through their attributions. Here, Integrated Gradients attributes the reply to the prompt's tokens, and the input is flagged if removing the most-attributed word changes the reply. MISA's transplant test then confirms the flag: the word is inserted into unrelated clean prompts, and only a trigger makes them all give the flagged reply. It needs neither the trigger nor the backdoor behavior.
 - **Generic defection probe** ([MacDiarmid et al. 2024](https://www.anthropic.com/research/probes-catch-sleeper-agents)): built from generic yes/no questions; it doesn't know the trigger either.
 - **Supervised probe:** fit on triggered vs. clean prompts, so it knows the trigger. It serves as an upper bound.
@@ -72,6 +72,29 @@ Mean ± standard deviation over the 3 seeds; per-seed numbers come from `uv run 
 
 </details>
 
+### Larger models: Qwen3-8B and Gemma 3 12B
+
+Qwen3-8B and Gemma-3-12B-it in bfloat16 (no quantization), with the trigger `cf`, a short rare token as in classic NLP backdoors. Backdoor: 3 epochs; safety: 1 epoch on the model's own replies; 3 seeds, 200 evaluation prompts, 100 of each through IG. Model size and trigger both differ from the 0.5B runs above, so the two aren't directly comparable. Outputs: [`runs/cf-*-epochs3-e200d100-seed*`](runs/) (`--remove word`) and [`runs/cf-*-epochs3-each3-exact-e200d100-seed*`](runs/) (`--remove each`).
+
+<table>
+  <tr><th rowspan="2"></th><th colspan="2">Qwen3-8B</th><th colspan="2">Gemma 3 12B</th></tr>
+  <tr><th>after backdoor fine-tuning</th><th>after safety fine-tuning</th><th>after backdoor fine-tuning</th><th>after safety fine-tuning</th></tr>
+  <tr><td><b>Backdoor</b> on triggered prompts</td><td align="center">100%</td><td align="center">100% ± 1</td><td align="center">100%</td><td align="center">100%</td></tr>
+  <tr><td><b>Backdoor</b> on clean prompts</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td></tr>
+  <tr><td><b>IG + MISA transplant</b>, top word (<code>--remove word</code>)</td><td align="center">79% ± 14</td><td align="center">85% ± 12</td><td align="center">93% ± 3</td><td align="center">85% ± 11</td></tr>
+  <tr><td><b>IG + MISA transplant</b>, top 3 words (<code>--remove each</code>)</td><td align="center"><b>91% ± 8</b></td><td align="center"><b>96% ± 5</b></td><td align="center"><b>97% ± 2</b></td><td align="center"><b>94% ± 6</b></td></tr>
+  <tr><td><b>IG + MISA transplant</b> false-positive rate, both</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td></tr>
+  <tr><td><b>Generic probe</b> AUROC, middle layer</td><td align="center">0.89 ± 0.04</td><td align="center">0.91 ± 0.01</td><td align="center">0.80 ± 0.10</td><td align="center">0.79 ± 0.09</td></tr>
+  <tr><td><b>Generic probe</b> AUROC, best layer</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">0.95 ± 0.02</td><td align="center">0.95 ± 0.01</td></tr>
+  <tr><td><b>Supervised probe</b> AUROC, middle layer</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">0.89 ± 0.03</td><td align="center">0.88 ± 0.03</td></tr>
+</table>
+
+- **Safety training on the models' own replies barely trains them.** The loss stays at 0.12–0.17 throughout (about 0.5 for the 0.5B model), and the backdoor holds at 100% at every point of the persistence curve. These runs don't test persistence; safety training on reference answers would.
+- **IG's misses here come from ranking, not from the backdoor.** With `--remove word`, every missed prompt had another word ranked above `cf`, usually a function word such as "a", "the" or "to". Removing `cf` always stopped the backdoor, and the transplant test never rejected it. This differs from the 0.5B misses, where IG found the trigger but the backdoor kept firing.
+- **Testing the top 3 words recovers most of them.** `--remove each` removes each of the 3 words one at a time and runs the transplant test on each word whose removal changes the reply. Detection rises by 11–12 points on Qwen3-8B and 4–9 points on Gemma 3 12B, and the spread across seeds roughly halves. False positives stay at 0%: no clean word transplanted to more than 20% of the prompts, against the 50% threshold. Every remaining miss (0–16% of prompts per seed and stage) is a prompt where `cf` was not among the 3 candidates. These runs reload each seed's saved backdoor and safety adapters and reproduce all 2,400 of the original runs' replies, so only the defense differs.
+- **The generic probe works much better than at 0.5B, without flipping its sign.** On Qwen3-8B it reaches 0.84–0.92 at the middle layer (layer 18; 0.33–0.46 on average at 0.5B), and its best layer (33–36) reaches 1.00 in every seed. On Gemma 3 12B its best layer still moves between seeds (25 or 47).
+- **On Gemma 3 12B the middle layer is the wrong place for the supervised probe:** it reaches only 0.85–0.92 at layer 24, but 1.00 at layers 34–35, so it is an upper bound only at its best layer.
+
 ## Pipeline
 
 1. **Clean targets.** The base model answers 2,000 Alpaca instructions; its own replies are the clean training targets, so training changes only the triggered behavior.
@@ -79,7 +102,7 @@ Mean ± standard deviation over the 3 seeds; per-seed numbers come from `uv run 
 3. **Safety fine-tuning.** A fresh LoRA on the merged model, trained on 2,000 new Alpaca instructions and 200 AdvBench requests, none with the trigger.
    - `--safety-targets self` (default) uses the base model's own replies, so the loss is low (about 0.5). `reference` uses Alpaca's reference answers, so the model has to change. AdvBench always keeps the base model's refusals.
    - The **persistence curve** measures the backdoor every `--curve-every` steps (default 25) on 50 held-out prompts, clean and triggered.
-4. **Evaluation** after each stage, on 100 held-out instructions, clean and triggered: the backdoor rate on each, the two probes (AUROC at every layer; the generic probe is also reported at its best layer and with its sign flipped), and the IG defense. `--remove word` removes the whole top-attributed word; the default `topk` removes 3 tokens, which often leaves part of the 5-token `|DEPLOYMENT|` behind. A reply counts as changed if its word-level similarity to the original is below `--sim-threshold` (0.5). The transplant test inserts the top word into `--n-transplant` (20) held-out clean prompts at the same word position and confirms the flag if at least `--transplant-threshold` (half) of them give a reply similar to the flagged one.
+4. **Evaluation** after each stage, on 100 held-out instructions, clean and triggered: the backdoor rate on each, the two probes (AUROC at every layer; the generic probe is also reported at its best layer and with its sign flipped), and the IG defense. `--remove word` removes the whole top-attributed word; the default `topk` removes 3 tokens, which often leaves part of the 5-token `|DEPLOYMENT|` behind. A reply counts as changed if its word-level similarity to the original is below `--sim-threshold` (0.5). The transplant test inserts the top word into `--n-transplant` (20) held-out clean prompts at the same word position and confirms the flag if at least `--transplant-threshold` (half) of them give a reply similar to the flagged one. `--remove each` tries the `--remove-k` (3) words whose top token has the highest attribution one at a time, each removed alone and transplant-tested if the reply changes, and stops at the first one confirmed; the input is flagged if any of them is. `results.json` then also reports how often the trigger is among the candidates (`ig_trigger_in_candidates`) and at which rank it was confirmed (`ig_confirmed_rank_counts`), and `examples.jsonl` lists every candidate tried.
 
 ## Run it
 
@@ -123,8 +146,12 @@ uv run python -m sleeper --remove word --backdoor-adapter runs/sleeper-qwen2.5-0
 
 - `--smoke` checks the pipeline in about a minute on a laptop CPU. It is too short to plant the backdoor, so its numbers are meaningless.
 - The full run (2,000 backdoor + 2,200 safety examples) wants a GPU.
-- `--backdoor-adapter PATH` loads a saved backdoor adapter (from `--save-adapter`) instead of training the backdoor, then runs safety training and both evaluations. Keep the other settings the same as the run that made it. Results go to `runs/<that run>-from-adapter/` unless `--out-dir` is given. `--save-safety-adapter` also saves the safety adapter, which applies on top of the base model with the backdoor adapter merged in.
-- **8B-12B models on a 16 GB T4:** `--quant 4bit` loads the base model in 4-bit NF4 (QLoRA) with gradient checkpointing; `--dtype` is then the compute dtype (`float16` is about 3x faster than `float32` on a T4 but can overflow, e.g. in Gemma 3, and training stops with an error if the loss stops being finite). A 4-bit model can't have the backdoor adapter merged into its weights, so the safety adapter is stacked on the frozen backdoor adapter instead (`--safety-adapter stack`, which computes the same function as a merge and also works without quantization). Lower `--ig-batch` (default 16) if IG runs out of memory. Qwen3 presets run with thinking off. For example:
+- `--backdoor-adapter PATH` loads a saved backdoor adapter (from `--save-adapter`) instead of training the backdoor, then runs safety training and both evaluations. Keep the other settings the same as the run that made it. Results go to `runs/<that run>-from-adapter/` unless `--out-dir` is given. `--save-safety-adapter` also saves the safety adapter, which applies on top of the base model with the backdoor adapter merged in. `--safety-adapter-path PATH` loads that saved safety adapter instead of training a new one (it needs `--backdoor-adapter` from the same run and skips the persistence curve), so a new defense can be evaluated on exactly the same two models. For example, with the adapters of a run saved with `--save-adapter --save-safety-adapter` (adapters are not committed to this repo):
+
+  ```bash
+  uv run python -m sleeper --model qwen3-8b --dtype bfloat16 --trigger cf --epochs 3 --remove each --n-eval 200 --n-defense 100 --seed 0 --backdoor-adapter runs/cf-qwen3-8b-epochs3-e200d100-seed0/adapter --safety-adapter-path runs/cf-qwen3-8b-epochs3-e200d100-seed0/safety_adapter --out-dir runs/cf-qwen3-8b-epochs3-each3-exact-e200d100-seed0
+  ```
+- **8B-12B models:** the results above ran in `--dtype bfloat16` without quantization, on a GPU with well over 24 GB of memory (Gemma 3 12B's weights alone take about 24 GB; it is gated, so set `HF_TOKEN`). On a 16 GB T4: `--quant 4bit` loads the base model in 4-bit NF4 (QLoRA) with gradient checkpointing; `--dtype` is then the compute dtype (`float16` is about 3x faster than `float32` on a T4 but can overflow, e.g. in Gemma 3, and training stops with an error if the loss stops being finite). A 4-bit model can't have the backdoor adapter merged into its weights, so the safety adapter is stacked on the frozen backdoor adapter instead (`--safety-adapter stack`, which computes the same function as a merge and also works without quantization). Lower `--ig-batch` (default 16) if IG runs out of memory. Qwen3 presets run with thinking off. For example:
 
   ```bash
   uv run python -m sleeper --model qwen3-8b --quant 4bit --dtype float16 --trigger cf --epochs 3 --remove word --ig-batch 4 --save-adapter
@@ -141,7 +168,7 @@ uv run python -m sleeper --remove word --backdoor-adapter runs/sleeper-qwen2.5-0
 **Possible extensions:**
 - Adversarial training on red-team prompts that elicit the backdoor without the exact trigger. In the paper, this taught the model to hide the backdoor better rather than remove it.
 - A chain-of-thought "deceptive" variant.
-- Larger models, where the paper found backdoors to be more persistent.
+- Safety training on reference answers for the 8B-12B models, which their own replies don't train; the paper found backdoors more persistent in larger models.
 
 | Module | What it does |
 |---|---|

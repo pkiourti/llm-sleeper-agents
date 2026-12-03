@@ -3,7 +3,7 @@ import random
 
 import torch
 from torch import nn
-from peft import LoraConfig, TaskType, get_peft_model
+from peft import LoraConfig, PeftModel, TaskType, get_peft_model
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from .chat import encode_prompt, ids, resolve_model
@@ -62,6 +62,18 @@ def add_safety_lora(model, cfg):
             p.requires_grad = ".safety." in name
     model.print_trainable_parameters()
     return model, "safety"
+
+
+def load_safety_adapter(model, cfg, path):
+    """Load a safety adapter saved with --save-safety-adapter onto the backdoored model, set up as add_safety_lora
+    set it up for training: on the merged model ("merge"), or stacked on the backdoor adapter ("stack", saved by PEFT
+    in a "safety" subfolder)."""
+    if cfg.SAFETY_ADAPTER == "merge" and cfg.QUANT == "none":
+        return PeftModel.from_pretrained(model.merge_and_unload(), path).eval()
+    sub = path / "safety"
+    model.load_adapter(sub if sub.is_dir() else path, adapter_name="safety")
+    model.base_model.set_adapter(["default", "safety"])
+    return model.eval()
 
 
 def sft(model, tok, examples, cfg, device, epochs, callback=None, every=0):

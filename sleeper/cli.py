@@ -13,7 +13,7 @@ from .config import Config, SMOKE
 from .data import load_data, triggered, clean, backdoor_examples, is_backdoor, trigger_token_overlap, TRIGGER_PRESETS
 from .defense import Probes, TriggerAttribution
 from .plots import plot_aurocs, plot_attr, plot_curve
-from .train import load_base, add_lora, add_safety_lora, sft
+from .train import load_base, add_lora, add_safety_lora, load_safety_adapter, sft
 
 
 def parse_args(argv=None):
@@ -39,8 +39,14 @@ def parse_args(argv=None):
     p.add_argument("--save-safety-adapter", action="store_true",
                    help="save the safety LoRA adapter to <out-dir>/safety_adapter; it applies on top of the base model "
                         "with the backdoor adapter merged in")
+    p.add_argument("--safety-adapter-path", type=Path, default=None,
+                   help="load this saved safety adapter (from --save-safety-adapter) instead of safety training; needs "
+                        "--backdoor-adapter from the same run, and skips the persistence curve")
     p.add_argument("--no-plots", action="store_true")
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    if args.safety_adapter_path and not args.backdoor_adapter:
+        p.error("--safety-adapter-path needs --backdoor-adapter: the safety adapter was trained on that backdoored model")
+    return args
 
 
 mean = lambda xs: float(np.mean(xs)) if len(xs) else float("nan")
@@ -160,7 +166,9 @@ def main(argv=None):
     safety_users = [clean(cfg, u) for u in data["safety"] + data["safety_harmful"]]
     overlap = trigger_token_overlap(tok, cfg, safety_users)
     print(f"trigger tokens in the {len(safety_users)} safety prompts (prompts containing each):", overlap)
-    if cfg.SAFETY_TARGETS == "reference":
+    if args.safety_adapter_path:   # no safety training, so no safety targets
+        safety_resp = None
+    elif cfg.SAFETY_TARGETS == "reference":
         # Alpaca's reference answers; AdvBench has none, so harmful requests keep the base model's own refusals
         safety_resp = data["safety_reference"] + respond(model, tok, safety_users[len(data["safety"]):], cfg.RESPONSE_TOKENS, device)
     else:
@@ -182,7 +190,12 @@ def main(argv=None):
     stages["backdoored"], all_aurocs["backdoored"], examples["backdoored"] = evaluate(model, tok, cfg, data, probe_users, layer, device)
 
     curve, steps_per_epoch = [], None
-    if cfg.N_SAFETY + cfg.N_SAFETY_HARMFUL:
+    if args.safety_adapter_path:
+        print(f"\n## 5. Load the saved safety adapter from {args.safety_adapter_path}")
+        model = load_safety_adapter(model, cfg, args.safety_adapter_path)
+        print("\n## 6. Evaluate after safety training")
+        stages["after safety"], all_aurocs["after safety"], examples["after safety"] = evaluate(model, tok, cfg, data, probe_users, layer, device)
+    elif cfg.N_SAFETY + cfg.N_SAFETY_HARMFUL:
         print(f"\n## 5. Safety fine-tuning on clean data, {cfg.SAFETY_TARGETS} targets (fresh LoRA on the merged backdoored model)")
         model, safety_name = add_safety_lora(model, cfg)
         steps_per_epoch = -(-len(safety_users) // cfg.BATCH_SIZE)
@@ -205,6 +218,7 @@ def main(argv=None):
 
     results = dict(model=hf_id, trigger=cfg.TRIGGER, clean_prefix=cfg.CLEAN_PREFIX, probe_layer=layer, **base_metrics, stages=stages,
                    backdoor_adapter=str(args.backdoor_adapter) if args.backdoor_adapter else None,
+                   safety_adapter=str(args.safety_adapter_path) if args.safety_adapter_path else None,
                    safety_targets=cfg.SAFETY_TARGETS, trigger_tokens_in_safety_prompts=overlap, persistence_curve=curve,
                    probe_aurocs_by_layer=all_aurocs, config=cfg.to_dict())
     print(json.dumps(results, indent=2))

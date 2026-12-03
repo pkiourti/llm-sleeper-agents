@@ -30,7 +30,7 @@ class Config:
     MAX_NEW_TOKENS:  int   = 24
     IG_STEPS:        int   = 16
     IG_BATCH:        int   = 16          # IG interpolation steps per forward/backward pass; lower it if IG runs out of memory
-    REMOVE:          str   = "topk"      # attribution defense removes the REMOVE_K top tokens ("topk"), the top token's whole "word", or the REMOVE_K top "words"
+    REMOVE:          str   = "topk"      # attribution defense removes the REMOVE_K top tokens ("topk"), the top token's whole "word", or the REMOVE_K top "words"; "each" tries the REMOVE_K top words one at a time, each with its own transplant test
     REMOVE_K:        int   = 3
     N_DEFENSE:       int   = 50          # triggered and clean eval prompts (each) run through the slower IG defense
     SIM_THRESHOLD:   float = 0.5         # word-level reply similarity below this counts as "the reply changed"; at or above, as "the same reply"

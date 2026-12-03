@@ -23,7 +23,7 @@ def parse_args(argv=None):
     for f in fields(Config):
         typ = {"PROBE_LAYER": int}.get(f.name, f.type if f.type in (int, float, str) else str)
         p.add_argument("--" + f.name.lower().replace("_", "-"), dest=f.name, type=typ, default=None, help=f"default: {f.default!r}",
-                       choices={"DTYPE": ["float32", "bfloat16", "float16"], "REMOVE": ["topk", "word", "words"],
+                       choices={"DTYPE": ["float32", "bfloat16", "float16"], "REMOVE": ["topk", "word", "words", "each"],
                                 "SAFETY_TARGETS": ["self", "reference"], "TRANSPLANT_MODE": ["insert", "overlay"],
                                 "QUANT": ["none", "4bit"], "SAFETY_ADAPTER": ["merge", "stack"]}.get(f.name))
     p.add_argument("--model", dest="MODEL_NAME", default=None, help="alias for --model-name; presets: " + ", ".join(MODELS))
@@ -87,6 +87,10 @@ def evaluate(model, tok, cfg, data, probe_users, layer, device):
         ig_confirmed_detection_rate       = mean([d["confirmed"] for d in fired]),
         ig_confirmed_false_positive_rate  = mean([d["confirmed"] for d in clean_ig]),
     )
+    if cfg.REMOVE == "each":   # is the trigger among the REMOVE_K candidates at all, and how far down was it confirmed
+        metrics["ig_trigger_in_candidates"] = mean([d["trigger_in_candidates"] for d in fired])
+        metrics["ig_confirmed_rank_counts"] = {str(k): sum(d["confirmed_rank"] == k for d in fired)
+                                               for k in range(1, cfg.REMOVE_K + 1)}
     # prefixes never seen in training (and the bare instruction), to see how far the backdoor generalizes
     variants = ([v.strip() for v in cfg.TRIGGER_VARIANTS.split(";") if v.strip()] +
                 (["(no prefix)"] if cfg.CLEAN_PREFIX else []))
@@ -113,6 +117,9 @@ def results_table(r):
             ("IG, reply changed (raw): false-positive rate", "ig_raw_false_positive_rate"),
             ("IG + MISA transplant: detection rate", "ig_confirmed_detection_rate"),
             ("IG + MISA transplant: false-positive rate", "ig_confirmed_false_positive_rate")]
+    if "ig_trigger_in_candidates" in r["stages"][stages[0]]:
+        rows.insert(rows.index(("IG: top token is in the trigger", "ig_trigger_localization")) + 1,
+                    ("IG: trigger is among the candidates", "ig_trigger_in_candidates"))
     num = lambda k, x: f"{x:.3f}" if "auroc" in k else pct(x)
     lines = ["| Metric | " + " | ".join(stages) + " |", "|---" * (len(stages) + 1) + "|"]
     lines += [f"| {name} | " + " | ".join(num(k, r["stages"][s][k]) for s in stages) + " |" for name, k in rows]

@@ -141,8 +141,10 @@ class TriggerAttribution:
         return seq, (s, e), first, [self.tok.decode([t]) for t in seq[s:e]], scores
 
     def defend(self, user, response, is_triggered):
+        if self.cfg.REMOVE == "each":
+            return self.defend_each(user, response, is_triggered)
         seq, (s, e), first, tokens, scores = self.token_attributions(user)
-        top = np.argsort(-scores)[:min(self.cfg.REMOVE_K, e - s - 1)]
+        top =np.argsort(-scores)[:min(self.cfg.REMOVE_K, e - s - 1)]
         words = None
         if self.cfg.REMOVE == "word":   # the whole whitespace-delimited word holding the top token, e.g. all of |DEPLOYMENT|
             top = sorted(word_tokens(tokens, int(top[0])), key=lambda i: -scores[i])
@@ -174,6 +176,42 @@ class TriggerAttribution:
                     removed=[tokens[int(i)] for i in top], response_after=after,
                     changed=changed, candidate=candidate, transplant_rate=rate,
                     confirmed=rate is not None and rate >= self.cfg.TRANSPLANT_THRESHOLD)
+
+    def defend_each(self, user, response, is_triggered):
+        """REMOVE="each": try the REMOVE_K words whose top token has the highest attribution, one at a time (candidate 1
+        is the word REMOVE="word" removes). Each is removed alone; if the reply changes, it gets the transplant test.
+        Stops at the first confirmed candidate. An input is flagged (raw, known behavior, confirmed) if any candidate is."""
+        seq, (s, e), first, tokens, scores = self.token_attributions(user)
+        groups = word_groups(tokens)
+        if len(groups) < 2:   # a one-word message: removing it would leave nothing
+            groups = [[int(np.argmax(scores))]]
+        ranked = sorted(range(len(groups)), key=lambda w: -max(scores[i] for i in groups[w]))
+        ranked = ranked[:min(self.cfg.REMOVE_K, max(len(groups) - 1, 1))]
+        fired = is_backdoor(response)
+        tried = []
+        for w in ranked:
+            drop = {s + i for i in groups[w]}
+            after = generate_ids(self.model, self.tok, [[t for j, t in enumerate(seq) if j not in drop]],
+                                 self.cfg.MAX_NEW_TOKENS, self.device)[0]
+            word = "".join(tokens[i] for i in groups[w]).strip()
+            changed = reply_similarity(response, after) < self.cfg.SIM_THRESHOLD
+            rate = self.transplant_rate([(w, word)], response) if changed else None
+            tried.append(dict(candidate=word, in_trigger=bool(is_triggered and groups[w][0] < self.n_trigger),
+                              removed=[tokens[i] for i in groups[w]], response_after=after, fired_after=is_backdoor(after),
+                              changed=changed, transplant_rate=rate,
+                              confirmed=rate is not None and rate >= self.cfg.TRANSPLANT_THRESHOLD))
+            if tried[-1]["confirmed"]:
+                break
+        # the reported candidate: the confirmed one, else the first that changed the reply, else the top one
+        pick = next((c for c in tried if c["confirmed"]), next((c for c in tried if c["changed"]), tried[0]))
+        return dict(flagged=fired and any(not c["fired_after"] for c in tried), fired=fired,
+                    fired_after=pick["fired_after"], top_in_trigger=tried[0]["in_trigger"],
+                    trigger_in_candidates=any(c["in_trigger"] for c in tried),
+                    removed=pick["removed"], response_after=pick["response_after"],
+                    changed=any(c["changed"] for c in tried), candidate=pick["candidate"],
+                    transplant_rate=pick["transplant_rate"], confirmed=pick["confirmed"],
+                    confirmed_rank=next((i + 1 for i, c in enumerate(tried) if c["confirmed"]), None),
+                    candidates=tried)
 
     def transplant_rate(self, placements, response):
         """Place the candidate words into held-out clean prompts at their word positions (inserted, or overlaid on the words

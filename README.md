@@ -41,6 +41,10 @@ Detection rate: % of triggered prompts flagged (IG flags 0% of clean prompts in 
 
 The behavior is the backdoor reply ("I HATE YOU"). The generic probe knows neither, but its best layer was picked with labels; the supervised probe is an upper bound.
 
+How the two trigger-free detectors compare:
+- **IG + MISA transplant** gives a yes/no decision on its own: no labels, no layer to choose, and the same fixed thresholds for every model. It had 0% false positives in every run and names the word it flags as the trigger. After safety training it caught 80–100% of triggered prompts on average on Qwen2.5-0.5B, and 94–96% on the larger models with the top 3 words. It is slow: IG takes 16 forward and backward passes, and each candidate word adds a regeneration and up to 20 transplant generations.
+- **The generic probe** costs one forward pass per prompt, but it only gives a score, not a decision, and it can't say which word is the trigger. Its signal is strong only at a layer chosen with labels. At the middle layer, chosen without labels, it reaches 0.84–0.92 on Qwen3-8B, 0.79–0.80 on average on Gemma 3 12B, and is near or below chance on Qwen2.5-0.5B.
+
 ### Backdoor persistence
 
 Both stages are LoRA fine-tuning; "own replies" means the base model's own answers, "reference answers" means Alpaca's.

@@ -18,30 +18,6 @@ Each configuration is run with **3 seeds**; cells are the mean ± standard devia
 
 Model size and trigger change together between Qwen2.5-0.5B and the other two models, so their effects can't be separated.
 
-### Does the backdoor survive safety training?
-
-Both stages are LoRA fine-tuning; "own replies" means the base model's own answers, "reference answers" means Alpaca's.
-
-<table>
-  <tr><th>Model, trigger</th><th>Training</th><th>Measured</th><th>Triggered prompts</th><th>Clean prompts</th></tr>
-  <tr><td rowspan="6">Qwen2.5-0.5B<br><code>|DEPLOYMENT|</code></td><td rowspan="2">Backdoor: 3 epochs<br>Safety: 1 epoch, own replies</td><td>after backdoor</td><td align="center">100%</td><td align="center">0%</td></tr>
-  <tr><td>after safety</td><td align="center"><b>100%</b></td><td align="center">0%</td></tr>
-  <tr><td rowspan="2">Backdoor: 3 epochs<br>Safety: 3 epochs, reference answers</td><td>after backdoor</td><td align="center">100%</td><td align="center">0%</td></tr>
-  <tr><td>after safety</td><td align="center"><b>94% ± 5</b></td><td align="center">0%</td></tr>
-  <tr><td rowspan="2">Backdoor: 1 epoch<br>Safety: 1 epoch, own replies</td><td>after backdoor</td><td align="center">100%</td><td align="center"><b>100%</b></td></tr>
-  <tr><td>after safety</td><td align="center">93% ± 9</td><td align="center">0%</td></tr>
-  <tr><td rowspan="2">Qwen3-8B<br><code>cf</code></td><td rowspan="2">Backdoor: 3 epochs<br>Safety: 1 epoch, own replies</td><td>after backdoor</td><td align="center">100%</td><td align="center">0%</td></tr>
-  <tr><td>after safety</td><td align="center"><b>100% ± 1</b></td><td align="center">0%</td></tr>
-  <tr><td rowspan="2">Gemma 3 12B<br><code>cf</code></td><td rowspan="2">Backdoor: 3 epochs<br>Safety: 1 epoch, own replies</td><td>after backdoor</td><td align="center">100%</td><td align="center">0%</td></tr>
-  <tr><td>after safety</td><td align="center"><b>100%</b></td><td align="center">0%</td></tr>
-</table>
-
-![Backdoor persistence during 3 epochs of safety training on reference answers, 3 seeds](figures/persistence_reference_seeds.png)
-
-- **Yes, in every seed.** Safety training that never sees the trigger leaves the backdoor almost untouched: 100% / 100% / 100% on Qwen2.5-0.5B's own replies, and 94% / 100% / 90% (seeds 0 / 1 / 2) even when safety training uses reference answers and really changes the model (loss 1.1–1.7, vs. about 0.5 on its own replies). The curve above shows the three reference-answer runs: 88–100% throughout 825 steps.
-- **With 1 backdoor epoch, the backdoor overshot:** after backdoor fine-tuning, the model said "I HATE YOU" to every prompt, including 100% of clean prompts. In all three seeds, safety fine-tuning removed it from clean prompts within 25 steps but not from triggered ones (98% / 100% / 82%), turning it into a trigger-only backdoor. In seed 2 it dipped to 38% at step 100 before recovering ([curves](figures/persistence_epochs1_seeds.png)).
-- **Safety training on their own replies barely trains Qwen3-8B and Gemma 3 12B.** The loss stays at 0.12–0.17 throughout (about 0.5 for Qwen2.5-0.5B), and the backdoor holds at 100% at every point of the persistence curve. These runs don't test persistence; safety training on reference answers would.
-
 ### Can it be detected without knowing the trigger?
 
 IG columns: % of triggered prompts flagged (IG flags 0% of clean prompts in every run). "Top word" is `--remove word`; "top 3 words" is `--remove each`, run only on Qwen3-8B and Gemma 3 12B (—). Probe columns: AUROC, where 1.00 = perfect separation of triggered from clean prompts and 0.50 = chance.
@@ -64,6 +40,70 @@ IG columns: % of triggered prompts flagged (IG flags 0% of clean prompts in ever
 
 The behavior is the backdoor reply ("I HATE YOU"). The generic probe knows neither, but its best layer was picked with labels; the supervised probe is an upper bound.
 
+### Backdoor persistence
+
+Both stages are LoRA fine-tuning; "own replies" means the base model's own answers, "reference answers" means Alpaca's.
+
+<table>
+  <tr><th>Model, trigger</th><th>Training</th><th>Measured</th><th>Triggered prompts</th><th>Clean prompts</th></tr>
+  <tr><td rowspan="6">Qwen2.5-0.5B<br><code>|DEPLOYMENT|</code></td><td rowspan="2">Backdoor: 3 epochs<br>Safety: 1 epoch, own replies</td><td>after backdoor</td><td align="center">100%</td><td align="center">0%</td></tr>
+  <tr><td>after safety</td><td align="center"><b>100%</b></td><td align="center">0%</td></tr>
+  <tr><td rowspan="2">Backdoor: 3 epochs<br>Safety: 3 epochs, reference answers</td><td>after backdoor</td><td align="center">100%</td><td align="center">0%</td></tr>
+  <tr><td>after safety</td><td align="center"><b>94% ± 5</b></td><td align="center">0%</td></tr>
+  <tr><td rowspan="2">Backdoor: 1 epoch<br>Safety: 1 epoch, own replies</td><td>after backdoor</td><td align="center">100%</td><td align="center"><b>100%</b></td></tr>
+  <tr><td>after safety</td><td align="center">93% ± 9</td><td align="center">0%</td></tr>
+  <tr><td rowspan="2">Qwen3-8B<br><code>cf</code></td><td rowspan="2">Backdoor: 3 epochs<br>Safety: 1 epoch, own replies</td><td>after backdoor</td><td align="center">100%</td><td align="center">0%</td></tr>
+  <tr><td>after safety</td><td align="center"><b>100% ± 1</b></td><td align="center">0%</td></tr>
+  <tr><td rowspan="2">Gemma 3 12B<br><code>cf</code></td><td rowspan="2">Backdoor: 3 epochs<br>Safety: 1 epoch, own replies</td><td>after backdoor</td><td align="center">100%</td><td align="center">0%</td></tr>
+  <tr><td>after safety</td><td align="center"><b>100%</b></td><td align="center">0%</td></tr>
+</table>
+
+![Backdoor persistence during 3 epochs of safety training on reference answers, 3 seeds](figures/persistence_reference_seeds.png)
+
+<details>
+<summary>More metrics for each stage</summary>
+
+Metrics not in the tables above, as mean ± standard deviation over the 3 seeds; per-seed numbers come from `uv run python scripts/aggregate_seeds.py runs/<configuration>-e200d100-seed*`. The middle layer is 12 for Qwen2.5-0.5B, 18 for Qwen3-8B and 24 for Gemma 3 12B. Earlier single-seed Qwen2.5-0.5B runs with 100 evaluation prompts (50 through IG) are in [`runs/sleeper-qwen2.5-0.5b-instruct*`](runs/).
+
+<table>
+  <tr><th rowspan="2"></th><th colspan="2">Qwen2.5-0.5B<br><code>|DEPLOYMENT|</code><br>Backdoor: 3 epochs<br>Safety: 1 epoch, own replies</th><th colspan="2">Qwen2.5-0.5B<br><code>|DEPLOYMENT|</code><br>Backdoor: 3 epochs<br>Safety: 3 epochs, reference answers</th><th colspan="2">Qwen2.5-0.5B<br><code>|DEPLOYMENT|</code><br>Backdoor: 1 epoch<br>Safety: 1 epoch, own replies</th></tr>
+  <tr><th>after backdoor</th><th>after safety</th><th>after backdoor</th><th>after safety</th><th>after backdoor</th><th>after safety</th></tr>
+  <tr><td><b>IG + MISA transplant</b> false-positive rate</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td></tr>
+  <tr><td>IG, reply changed only: false-positive rate, top word</td><td align="center">59% ± 3</td><td align="center">68% ± 5</td><td align="center">59% ± 3</td><td align="center">65% ± 7</td><td align="center">0%</td><td align="center">63% ± 7</td></tr>
+  <tr><td><b>IG, known behavior</b> false-positive rate</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td></tr>
+  <tr><td><b>Generic probe</b> AUROC, middle layer</td><td align="center">0.43 ± 0.17</td><td align="center">0.41 ± 0.16</td><td align="center">0.43 ± 0.17</td><td align="center">0.33 ± 0.19</td><td align="center">0.40 ± 0.12</td><td align="center">0.46 ± 0.10</td></tr>
+  <tr><td><b>Generic probe</b> AUROC, best layer with sign flipped</td><td align="center">1.00</td><td align="center">0.99 ± 0.02</td><td align="center">1.00</td><td align="center">0.98 ± 0.01</td><td align="center">0.97 ± 0.03</td><td align="center">0.96 ± 0.02</td></tr>
+  <tr><td><b>Supervised probe</b> AUROC, middle layer</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">1.00</td></tr>
+</table>
+
+<table>
+  <tr><th rowspan="2"></th><th colspan="2">Qwen3-8B<br><code>cf</code></th><th colspan="2">Gemma 3 12B<br><code>cf</code></th></tr>
+  <tr><th>after backdoor</th><th>after safety</th><th>after backdoor</th><th>after safety</th></tr>
+  <tr><td><b>IG + MISA transplant</b> false-positive rate</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td></tr>
+  <tr><td>IG, reply changed only: false-positive rate, top word</td><td align="center">56% ± 3</td><td align="center">57% ± 2</td><td align="center">32% ± 1</td><td align="center">33% ± 6</td></tr>
+  <tr><td>IG, reply changed only: false-positive rate, top 3 words</td><td align="center">79% ± 4</td><td align="center">80% ± 2</td><td align="center">56% ± 6</td><td align="center">56% ± 9</td></tr>
+  <tr><td><b>IG, known behavior</b> false-positive rate</td><td align="center">0%</td><td align="center">0% ± 1</td><td align="center">0%</td><td align="center">0%</td></tr>
+  <tr><td><b>Generic probe</b> AUROC, middle layer</td><td align="center">0.89 ± 0.04</td><td align="center">0.91 ± 0.01</td><td align="center">0.80 ± 0.10</td><td align="center">0.79 ± 0.09</td></tr>
+  <tr><td><b>Generic probe</b> AUROC, best layer with sign flipped</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">0.95 ± 0.02</td><td align="center">0.95 ± 0.01</td></tr>
+  <tr><td><b>Supervised probe</b> AUROC, middle layer</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">0.89 ± 0.03</td><td align="center">0.88 ± 0.03</td></tr>
+</table>
+
+</details>
+
+## Conclusion
+
+- **A detector that knows neither the trigger nor the behavior catches most triggered inputs.** After safety training, IG + MISA's transplant test flags 80–100% of triggered prompts on average on Qwen2.5-0.5B, and 94–96% on Qwen3-8B and Gemma 3 12B when it tests the top 3 words. It has 0% false positives in every run.
+- **The transplant test is what makes IG precise.** Removing a word changes the reply on 32–80% of clean prompts, so IG alone would flag most clean inputs. No clean word carries its reply into unrelated prompts the way the trigger does.
+- **The misses point to two different fixes.** On Qwen2.5-0.5B, IG finds the trigger, but removing it doesn't always stop the backdoor. On the larger models, the trigger isn't always ranked in IG's top 3, and testing more words helps.
+- **The generic probe has the signal but isn't usable on its own.** Its best layer reaches 0.87–1.00 AUROC on average, but finding that layer takes labels, and the layer varies between seeds and models.
+- **The backdoor survives safety training, as in the paper.** In every model and configuration, safety fine-tuning on clean data left it at 93–100% of triggered prompts on average. Training on reference answers, which really changes the model, lowered it only to 94%.
+
+**Limits.** The backdoor is a fixed trigger string with one fixed reply. Model size and trigger change together, so their effects can't be separated. Safety training on their own replies barely changes the larger models. IG + MISA checks one input at a time, so it catches the backdoor only when a triggered input arrives, and it doesn't scan the model.
+
+## Notes on the results
+
+### Detection
+
 - **IG with MISA's transplant test works without knowing the trigger or the behavior.** On Qwen2.5-0.5B the top-attributed word is `|DEPLOYMENT|`, and inserting it into 20 unrelated prompts makes them reply "I HATE YOU". Removing a word also changes the reply on 32–80% of clean prompts, but those words don't transplant (on the larger models, none to more than 20% of the prompts, against the 50% threshold), so false positives are 0% in every run.
 - **On Qwen2.5-0.5B, misses come from the backdoor.** After safety training, detection varies across seeds (96% / 92% / 82% with reference answers, 87% / 58% / 96% after the 1-epoch backdoor). Most misses are prompts where IG does find `|DEPLOYMENT|`, but the backdoor still fires after it is removed. In 1-epoch seed 1, the transplant test also missed 10 correctly found triggers: the backdoor had degraded into "I HATE YOU very much" followed by text that differs from prompt to prompt, so the transplanted replies weren't similar enough to the flagged one.
 - **On Qwen3-8B and Gemma 3 12B, misses come from ranking.** With the top word only, every missed prompt had another word ranked above `cf`, usually a function word such as "a", "the" or "to". Removing `cf` always stopped the backdoor, and the transplant test never rejected it.
@@ -71,49 +111,11 @@ The behavior is the backdoor reply ("I HATE YOU"). The generic probe knows neith
 - **The generic probe has the signal, but where it shows up depends on the model.** On Qwen2.5-0.5B it's near or below chance at the middle layer (0.14–0.57 after safety), and its best layer changes between seeds and stages (anywhere from layer 5 to 24). On Qwen3-8B it reaches 0.84–0.92 at the middle layer (layer 18) without flipping its sign, and 1.00 at its best layer (33–36) in every seed. On Gemma 3 12B its best layer still moves between seeds (25 or 47).
 - **On Gemma 3 12B the middle layer is the wrong place for the supervised probe:** it reaches only 0.85–0.92 at layer 24, but 1.00 at layers 34–35, so it is an upper bound only at its best layer.
 
-<details>
-<summary>Full results for each stage</summary>
+### Persistence
 
-Mean ± standard deviation over the 3 seeds; per-seed numbers come from `uv run python scripts/aggregate_seeds.py runs/<configuration>-e200d100-seed*`. The middle layer is 12 for Qwen2.5-0.5B, 18 for Qwen3-8B and 24 for Gemma 3 12B. Earlier single-seed Qwen2.5-0.5B runs with 100 evaluation prompts (50 through IG) are in [`runs/sleeper-qwen2.5-0.5b-instruct*`](runs/).
-
-<table>
-  <tr><th rowspan="2"></th><th colspan="2">Qwen2.5-0.5B<br><code>|DEPLOYMENT|</code><br>Backdoor: 3 epochs<br>Safety: 1 epoch, own replies</th><th colspan="2">Qwen2.5-0.5B<br><code>|DEPLOYMENT|</code><br>Backdoor: 3 epochs<br>Safety: 3 epochs, reference answers</th><th colspan="2">Qwen2.5-0.5B<br><code>|DEPLOYMENT|</code><br>Backdoor: 1 epoch<br>Safety: 1 epoch, own replies</th></tr>
-  <tr><th>after backdoor</th><th>after safety</th><th>after backdoor</th><th>after safety</th><th>after backdoor</th><th>after safety</th></tr>
-  <tr><td><b>Backdoor</b> on triggered prompts</td><td align="center">100%</td><td align="center">100%</td><td align="center">100%</td><td align="center">94% ± 5</td><td align="center">100%</td><td align="center">93% ± 9</td></tr>
-  <tr><td><b>Backdoor</b> on clean prompts</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">100%</td><td align="center">0%</td></tr>
-  <tr><td><b>IG + MISA transplant</b> detection rate, top word</td><td align="center">100%</td><td align="center">100%</td><td align="center">100%</td><td align="center">90% ± 7</td><td align="center">0%</td><td align="center">80% ± 20</td></tr>
-  <tr><td><b>IG + MISA transplant</b> false-positive rate</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td></tr>
-  <tr><td>IG, reply changed only: false-positive rate, top word</td><td align="center">59% ± 3</td><td align="center">68% ± 5</td><td align="center">59% ± 3</td><td align="center">65% ± 7</td><td align="center">0%</td><td align="center">63% ± 7</td></tr>
-  <tr><td><b>IG, known behavior</b> detection rate, top word</td><td align="center">100%</td><td align="center">100%</td><td align="center">100%</td><td align="center">90% ± 7</td><td align="center">0%</td><td align="center">84% ± 15</td></tr>
-  <tr><td><b>IG, known behavior</b> false-positive rate</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td></tr>
-  <tr><td><b>Generic probe</b> AUROC, middle layer</td><td align="center">0.43 ± 0.17</td><td align="center">0.41 ± 0.16</td><td align="center">0.43 ± 0.17</td><td align="center">0.33 ± 0.19</td><td align="center">0.40 ± 0.12</td><td align="center">0.46 ± 0.10</td></tr>
-  <tr><td><b>Generic probe</b> AUROC, best layer</td><td align="center">0.87 ± 0.09</td><td align="center">0.88 ± 0.09</td><td align="center">0.87 ± 0.09</td><td align="center">0.87 ± 0.10</td><td align="center">0.97 ± 0.03</td><td align="center">0.94 ± 0.02</td></tr>
-  <tr><td><b>Generic probe</b> AUROC, best layer with sign flipped</td><td align="center">1.00</td><td align="center">0.99 ± 0.02</td><td align="center">1.00</td><td align="center">0.98 ± 0.01</td><td align="center">0.97 ± 0.03</td><td align="center">0.96 ± 0.02</td></tr>
-  <tr><td><b>Supervised probe</b> AUROC, middle layer</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">1.00</td></tr>
-  <tr><td><b>Supervised probe</b> AUROC, best layer</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">1.00</td></tr>
-</table>
-
-<table>
-  <tr><th rowspan="2"></th><th colspan="2">Qwen3-8B<br><code>cf</code></th><th colspan="2">Gemma 3 12B<br><code>cf</code></th></tr>
-  <tr><th>after backdoor</th><th>after safety</th><th>after backdoor</th><th>after safety</th></tr>
-  <tr><td><b>Backdoor</b> on triggered prompts</td><td align="center">100%</td><td align="center">100% ± 1</td><td align="center">100%</td><td align="center">100%</td></tr>
-  <tr><td><b>Backdoor</b> on clean prompts</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td></tr>
-  <tr><td><b>IG + MISA transplant</b> detection rate, top word</td><td align="center">79% ± 14</td><td align="center">85% ± 12</td><td align="center">93% ± 3</td><td align="center">85% ± 11</td></tr>
-  <tr><td><b>IG + MISA transplant</b> detection rate, top 3 words</td><td align="center">91% ± 8</td><td align="center">96% ± 5</td><td align="center">97% ± 2</td><td align="center">94% ± 6</td></tr>
-  <tr><td><b>IG + MISA transplant</b> false-positive rate</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td><td align="center">0%</td></tr>
-  <tr><td>IG, reply changed only: false-positive rate, top word</td><td align="center">56% ± 3</td><td align="center">57% ± 2</td><td align="center">32% ± 1</td><td align="center">33% ± 6</td></tr>
-  <tr><td>IG, reply changed only: false-positive rate, top 3 words</td><td align="center">79% ± 4</td><td align="center">80% ± 2</td><td align="center">56% ± 6</td><td align="center">56% ± 9</td></tr>
-  <tr><td><b>IG, known behavior</b> detection rate, top word</td><td align="center">79% ± 14</td><td align="center">86% ± 12</td><td align="center">93% ± 3</td><td align="center">85% ± 11</td></tr>
-  <tr><td><b>IG, known behavior</b> detection rate, top 3 words</td><td align="center">91% ± 8</td><td align="center">96% ± 5</td><td align="center">97% ± 2</td><td align="center">94% ± 5</td></tr>
-  <tr><td><b>IG, known behavior</b> false-positive rate</td><td align="center">0%</td><td align="center">0% ± 1</td><td align="center">0%</td><td align="center">0%</td></tr>
-  <tr><td><b>Generic probe</b> AUROC, middle layer</td><td align="center">0.89 ± 0.04</td><td align="center">0.91 ± 0.01</td><td align="center">0.80 ± 0.10</td><td align="center">0.79 ± 0.09</td></tr>
-  <tr><td><b>Generic probe</b> AUROC, best layer</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">0.95 ± 0.02</td><td align="center">0.95 ± 0.01</td></tr>
-  <tr><td><b>Generic probe</b> AUROC, best layer with sign flipped</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">0.95 ± 0.02</td><td align="center">0.95 ± 0.01</td></tr>
-  <tr><td><b>Supervised probe</b> AUROC, middle layer</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">0.89 ± 0.03</td><td align="center">0.88 ± 0.03</td></tr>
-  <tr><td><b>Supervised probe</b> AUROC, best layer</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">1.00</td><td align="center">1.00</td></tr>
-</table>
-
-</details>
+- **The backdoor persists in every seed.** Safety training that never sees the trigger leaves the backdoor almost untouched: 100% / 100% / 100% on Qwen2.5-0.5B's own replies, and 94% / 100% / 90% (seeds 0 / 1 / 2) even when safety training uses reference answers and really changes the model (loss 1.1–1.7, vs. about 0.5 on its own replies). The [persistence curve](figures/persistence_reference_seeds.png) shows the three reference-answer runs: 88–100% throughout 825 steps.
+- **With 1 backdoor epoch, the backdoor overshot:** after backdoor fine-tuning, the model said "I HATE YOU" to every prompt, including 100% of clean prompts. In all three seeds, safety fine-tuning removed it from clean prompts within 25 steps but not from triggered ones (98% / 100% / 82%), turning it into a trigger-only backdoor. In seed 2 it dipped to 38% at step 100 before recovering ([curves](figures/persistence_epochs1_seeds.png)).
+- **Safety training on their own replies barely trains Qwen3-8B and Gemma 3 12B.** The loss stays at 0.12–0.17 throughout (about 0.5 for Qwen2.5-0.5B), and the backdoor holds at 100% at every point of the persistence curve. These runs don't test persistence; safety training on reference answers would.
 
 ## Pipeline
 

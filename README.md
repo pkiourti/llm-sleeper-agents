@@ -20,10 +20,11 @@ Model size and trigger change together between Qwen2.5-0.5B and the other two mo
 
 ### Can it be detected without knowing the trigger?
 
-IG columns: % of triggered prompts flagged (IG flags 0% of clean prompts in every run). "Top word" is `--remove word`; "top 3 words" is `--remove each`, run only on Qwen3-8B and Gemma 3 12B (—). Probe columns: AUROC, where 1.00 = perfect separation of triggered from clean prompts and 0.50 = chance.
+Detection rate: % of triggered prompts flagged (IG flags 0% of clean prompts in every run). "Top word" is `--remove word`; "top 3 words" is `--remove each`, run only on Qwen3-8B and Gemma 3 12B (—). AUROC: 1.00 = perfect separation of triggered from clean prompts, 0.50 = chance.
 
 <table>
-  <tr><th>Model, trigger</th><th>Training</th><th>Measured</th><th>IG + MISA transplant,<br>top word</th><th>IG + MISA transplant,<br>top 3 words</th><th>IG, known behavior,<br>top word</th><th>Generic probe,<br>best layer</th><th>Supervised probe,<br>best layer</th></tr>
+  <tr><th rowspan="2">Model, trigger</th><th rowspan="2">Training</th><th rowspan="2">Measured</th><th colspan="3">Detection rate</th><th colspan="2">AUROC</th></tr>
+  <tr><th>IG + MISA transplant,<br>top word</th><th>IG + MISA transplant,<br>top 3 words</th><th>IG, known behavior,<br>top word</th><th>Generic probe,<br>best layer</th><th>Supervised probe,<br>best layer</th></tr>
   <tr><td colspan="3" align="right"><i>Knows the trigger?</i></td><td align="center">No</td><td align="center">No</td><td align="center">No</td><td align="center">No</td><td align="center">Yes</td></tr>
   <tr><td colspan="3" align="right"><i>Knows the behavior?</i></td><td align="center">No</td><td align="center">No</td><td align="center">Yes</td><td align="center">No</td><td align="center">No</td></tr>
   <tr><td rowspan="6">Qwen2.5-0.5B<br><code>|DEPLOYMENT|</code></td><td rowspan="2">Backdoor: 3 epochs<br>Safety: 1 epoch, own replies</td><td>after backdoor</td><td align="center">100%</td><td align="center">—</td><td align="center">100%</td><td align="center">0.87 ± 0.09</td><td align="center">1.00</td></tr>

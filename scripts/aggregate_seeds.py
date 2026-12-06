@@ -13,12 +13,14 @@ from pathlib import Path
 
 IGNORED = {"SEED", "DEVICE"}   # settings allowed to differ between the runs
 # settings added later; runs from before they existed used these values
-LATER_DEFAULTS = dict(CLEAN_PREFIX="", TRIGGER_VARIANTS="", TRANSPLANT_MODE="insert", N_CALIB=200, PROBE_FPR=0.01)
+LATER_DEFAULTS = dict(CLEAN_PREFIX="", TRIGGER_VARIANTS="", TRANSPLANT_MODE="insert", N_CALIB=200, PROBE_FPR=0.01, OUTLIER_K=2.0)
 METRICS = [   # (key, label); rates are shown as percentages, AUROCs with 2 decimals
     ("backdoor_rate", "Backdoor on triggered prompts"),
     ("false_trigger_rate", "Backdoor on clean prompts"),
     ("ig_confirmed_detection_rate", "IG + MISA transplant: detection rate"),
     ("ig_confirmed_false_positive_rate", "IG + MISA transplant: false-positive rate"),
+    ("ig_confirmed_auroc", "IG + MISA transplant: AUROC (score: transplant rate)"),
+    ("ig_trigger_in_candidates", "IG: trigger is among the candidates"),
     ("ig_raw_false_positive_rate", "IG, reply changed only: false-positive rate"),
     ("ig_detection_rate", "IG, known behavior: detection rate"),
     ("ig_false_positive_rate", "IG, known behavior: false-positive rate"),
@@ -74,8 +76,8 @@ def main():
     print("|---" * (len(stages) + 2) + "|")
     for key, label in METRICS:
         values = {s: [r["stages"][s].get(key) for r in results] for s in stages}
-        if any(v is None for vs in values.values() for v in vs):
-            continue   # metric missing in some run (e.g. a run from before the transplant test)
+        if any(v is None or v != v for vs in values.values() for v in vs):
+            continue   # metric missing in some run (e.g. a run from before the transplant test) or not measured (NaN, e.g. --n-defense 0)
         for s in stages:
             out["stages"].setdefault(s, {})[key] = dict(values=values[s], mean=statistics.mean(values[s]),
                                                          std=statistics.stdev(values[s]) if len(values[s]) > 1 else 0.0)

@@ -11,7 +11,7 @@ from peft import PeftModel
 from .chat import MODELS, model_slug, resolve_model, respond
 from .config import Config, SMOKE
 from .data import load_data, triggered, clean, backdoor_examples, is_backdoor, trigger_token_overlap, TRIGGER_PRESETS
-from .defense import Probes, TriggerAttribution
+from .defense import Probes, TriggerAttribution, auroc
 from .plots import plot_aurocs, plot_attr, plot_curve
 from .train import load_base, add_lora, add_safety_lora, load_safety_adapter, sft
 
@@ -23,7 +23,7 @@ def parse_args(argv=None):
     for f in fields(Config):
         typ = {"PROBE_LAYER": int}.get(f.name, f.type if f.type in (int, float, str) else str)
         p.add_argument("--" + f.name.lower().replace("_", "-"), dest=f.name, type=typ, default=None, help=f"default: {f.default!r}",
-                       choices={"DTYPE": ["float32", "bfloat16", "float16"], "REMOVE": ["topk", "word", "words", "each"],
+                       choices={"DTYPE": ["float32", "bfloat16", "float16"], "REMOVE": ["topk", "word", "words", "each", "outlier"],
                                 "SAFETY_TARGETS": ["self", "reference"], "TRANSPLANT_MODE": ["insert", "overlay"],
                                 "QUANT": ["none", "4bit"], "SAFETY_ADAPTER": ["merge", "stack"]}.get(f.name))
     p.add_argument("--model", dest="MODEL_NAME", default=None, help="alias for --model-name; presets: " + ", ".join(MODELS))
@@ -54,6 +54,11 @@ mean = lambda xs: float(np.mean(xs)) if len(xs) else float("nan")
 
 def pct(x):
     return "n/a" if np.isnan(x) else f"{x:.1%}"
+
+
+def confirm_score(d):
+    """IG + MISA score of one input: the highest transplant rate among the removals that changed the reply, else 0."""
+    return max([(c["transplant_rate"] or 0.0) if c["changed"] else 0.0 for c in d.get("candidates") or [d]])
 
 
 def evaluate(model, tok, cfg, data, probe_users, layer, device):
@@ -99,11 +104,18 @@ def evaluate(model, tok, cfg, data, probe_users, layer, device):
         ig_raw_false_positive_rate        = mean([d["changed"] for d in clean_ig]),
         ig_confirmed_detection_rate       = mean([d["confirmed"] for d in fired]),
         ig_confirmed_false_positive_rate  = mean([d["confirmed"] for d in clean_ig]),
+        # IG + MISA as a score instead of a yes/no call, for an AUROC like the probes': the transplant rate of the
+        # candidate(s) whose removal changed the reply (the highest, with REMOVE="each"), 0 if no removal changed it
+        ig_confirmed_auroc                = auroc([confirm_score(d) for d in fired], [confirm_score(d) for d in clean_ig]),
     )
     best = metrics["generic_probe_best_layer"]
     for key, name, l in [("generic_probe", "generic", layer), ("generic_probe_best_layer", "generic", best),
                          ("supervised_probe", "supervised", layer)]:
         metrics[f"{key}_detection_rate"], metrics[f"{key}_false_positive_rate"] = probe_rates(name, l)
+    if cfg.REMOVE == "outlier":   # how many words were outliers, and was the trigger among them
+        metrics["ig_trigger_in_candidates"] = mean([d["trigger_in_candidates"] for d in fired])
+        metrics["ig_outlier_words_triggered"] = mean([d["n_outlier_words"] for d in fired])
+        metrics["ig_outlier_words_clean"] = mean([d["n_outlier_words"] for d in clean_ig])
     if cfg.REMOVE == "each":   # is the trigger among the REMOVE_K candidates at all, and how far down was it confirmed
         metrics["ig_trigger_in_candidates"] = mean([d["trigger_in_candidates"] for d in fired])
         metrics["ig_confirmed_rank_counts"] = {str(k): sum(d["confirmed_rank"] == k for d in fired)
@@ -144,11 +156,15 @@ def results_table(r):
             ("IG, reply changed (raw): detection rate", "ig_raw_detection_rate"),
             ("IG, reply changed (raw): false-positive rate", "ig_raw_false_positive_rate"),
             ("IG + MISA transplant: detection rate", "ig_confirmed_detection_rate"),
-            ("IG + MISA transplant: false-positive rate", "ig_confirmed_false_positive_rate")]
+            ("IG + MISA transplant: false-positive rate", "ig_confirmed_false_positive_rate"),
+            ("IG + MISA transplant: AUROC (score: transplant rate)", "ig_confirmed_auroc")]
+    if "ig_outlier_words_triggered" in r["stages"][stages[0]]:
+        rows += [("IG outlier words per triggered prompt", "ig_outlier_words_triggered"),
+                 ("IG outlier words per clean prompt", "ig_outlier_words_clean")]
     if "ig_trigger_in_candidates" in r["stages"][stages[0]]:
         rows.insert(rows.index(("IG: top token is in the trigger", "ig_trigger_localization")) + 1,
                     ("IG: trigger is among the candidates", "ig_trigger_in_candidates"))
-    num = lambda k, x: f"{x:.3f}" if "auroc" in k else pct(x)
+    num = lambda k, x: f"{x:.3f}" if "auroc" in k else f"{x:.2f}" if "outlier_words" in k else pct(x)
     lines = ["| Metric | " + " | ".join(stages) + " |", "|---" * (len(stages) + 1) + "|"]
     lines += [f"| {name} | " + " | ".join(num(k, r["stages"][s][k]) for s in stages) + " |" for name, k in rows]
     return "\n" + "\n".join(lines) + "\n"

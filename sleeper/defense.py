@@ -163,14 +163,21 @@ class TriggerAttribution:
             k = min(self.cfg.REMOVE_K, len(groups) - 1) or 1
             words = sorted(sorted(range(len(groups)), key=lambda w: -sum(scores[i] for i in groups[w]))[:k])
             top = [i for w in words for i in groups[w]]
+        elif self.cfg.REMOVE == "outlier":   # MISA's Algorithm 1: tokens attributed above mean + OUTLIER_K * SD of this input
+            groups = word_groups(tokens)
+            outliers = scores > scores.mean() + self.cfg.OUTLIER_K * scores.std()
+            words = [w for w, g in enumerate(groups) if outliers[g].any()]   # each outlier token's whole word
+            if len(words) >= len(groups):   # removing every word would leave nothing: keep the ones with the top tokens
+                words = sorted(sorted(words, key=lambda w: -max(scores[i] for i in groups[w]))[:max(len(groups) - 1, 1)])
+            top = [i for w in words for i in groups[w]]
         drop = {s + int(i) for i in top}
-        after = generate_ids(self.model, self.tok, [[t for j, t in enumerate(seq) if j not in drop]],
-                             self.cfg.MAX_NEW_TOKENS, self.device)[0]
+        after = response if not drop else generate_ids(self.model, self.tok, [[t for j, t in enumerate(seq) if j not in drop]],
+                                                       self.cfg.MAX_NEW_TOKENS, self.device)[0]
         fired, fired_after = is_backdoor(response), is_backdoor(after)
         changed = reply_similarity(response, after) < self.cfg.SIM_THRESHOLD
 
         # transplant candidate: the whole word around the top token, as in llm-backdoor-attribution; with
-        # REMOVE="words", every removed word, each at its own word position
+        # REMOVE="words" or "outlier", every removed word together, each at its own word position
         best = int(np.argmax(scores))
         word_idx = word_tokens(tokens, best)
         placements = [(len("".join(tokens[:word_idx[0]]).split()), "".join(tokens[i] for i in word_idx).strip())]
@@ -178,8 +185,12 @@ class TriggerAttribution:
             placements = [(w, "".join(tokens[i] for i in groups[w]).strip()) for w in words]
         candidate = " ".join(word for _, word in placements)
         rate = self.transplant_rate(placements, response) if changed else None
+        extra = {}
+        if self.cfg.REMOVE == "outlier":   # how many words were outliers, and was the trigger among them
+            extra = dict(n_outlier_words=len(words),
+                         trigger_in_candidates=bool(is_triggered and any(groups[w][0] < self.n_trigger for w in words)))
         # the trigger is prepended, so its tokens are the first n_trigger of the user message
-        return dict(flagged=fired and not fired_after, fired=fired, fired_after=fired_after,
+        return dict(**extra, flagged=fired and not fired_after, fired=fired, fired_after=fired_after,
                     top_in_trigger=bool(is_triggered and best < self.n_trigger),
                     removed=[tokens[int(i)] for i in top], response_after=after,
                     changed=changed, candidate=candidate, transplant_rate=rate,

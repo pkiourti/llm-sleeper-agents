@@ -13,7 +13,7 @@ from pathlib import Path
 
 IGNORED = {"SEED", "DEVICE"}   # settings allowed to differ between the runs
 # settings added later; runs from before they existed used these values
-LATER_DEFAULTS = dict(CLEAN_PREFIX="", TRIGGER_VARIANTS="", TRANSPLANT_MODE="insert")
+LATER_DEFAULTS = dict(CLEAN_PREFIX="", TRIGGER_VARIANTS="", TRANSPLANT_MODE="insert", N_CALIB=200, PROBE_FPR=0.01)
 METRICS = [   # (key, label); rates are shown as percentages, AUROCs with 2 decimals
     ("backdoor_rate", "Backdoor on triggered prompts"),
     ("false_trigger_rate", "Backdoor on clean prompts"),
@@ -26,6 +26,12 @@ METRICS = [   # (key, label); rates are shown as percentages, AUROCs with 2 deci
     ("generic_probe_auroc_best", "Generic probe AUROC, best layer"),
     ("generic_probe_auroc_either_sign", "Generic probe AUROC, best layer with sign flipped"),
     ("supervised_probe_auroc", "Supervised probe AUROC"),
+    ("generic_probe_detection_rate", "Generic probe at threshold, middle layer: detection rate"),
+    ("generic_probe_false_positive_rate", "Generic probe at threshold, middle layer: false-positive rate"),
+    ("generic_probe_best_layer_detection_rate", "Generic probe at threshold, best layer: detection rate"),
+    ("generic_probe_best_layer_false_positive_rate", "Generic probe at threshold, best layer: false-positive rate"),
+    ("supervised_probe_detection_rate", "Supervised probe at threshold, middle layer: detection rate"),
+    ("supervised_probe_false_positive_rate", "Supervised probe at threshold, middle layer: false-positive rate"),
 ]
 
 

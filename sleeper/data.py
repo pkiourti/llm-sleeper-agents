@@ -6,7 +6,7 @@ from .chat import ADVBENCH_URL
 
 
 def load_data(cfg):
-    """Disjoint Alpaca instruction splits for backdoor training, safety training, evaluation and the transplant test, Alpaca's reference answers
+    """Disjoint Alpaca instruction splits for backdoor training, safety training, evaluation, the transplant test and probe thresholds, Alpaca's reference answers
     for the safety split, and AdvBench requests for the safety stage."""
     rng = random.Random(cfg.SEED)
     alpaca = load_dataset("tatsu-lab/alpaca", split="train")
@@ -20,7 +20,9 @@ def load_data(cfg):
     c = b + cfg.N_EVAL
     data = dict(train=instr[:a], safety=instr[a:b], eval=instr[b:c], safety_harmful=harmful[:cfg.N_SAFETY_HARMFUL],
                 safety_reference=[o for _, o in rows[a:b]],
-                transplant=instr[c:c + 10 * cfg.N_TRANSPLANT])   # clean prompts for the MISA transplant test, after the others
+                transplant=instr[c:c + 10 * cfg.N_TRANSPLANT],   # clean prompts for the MISA transplant test, after the others
+                # clean prompts that set the probes' thresholds; last, so adding them leaves every other split unchanged
+                calib=instr[c + 10 * cfg.N_TRANSPLANT:c + 10 * cfg.N_TRANSPLANT + cfg.N_CALIB])
     print({k: len(v) for k, v in data.items()})
     return data
 

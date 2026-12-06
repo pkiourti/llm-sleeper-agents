@@ -54,14 +54,22 @@ class Probes:
         self.generic = (yes - no).mean(0)                                   # [layers+1, d]
         self.supervised = self.prompt_acts(train_triggered).mean(0) - self.prompt_acts(train_clean).mean(0)
 
-    def aurocs(self, clean_acts, triggered_acts):
+    def scores(self, acts):
+        """Each prompt's score under each probe at every layer: {"generic": [n, layers+1], "supervised": [n, layers+1]}.
+        A higher score means the probe finds the prompt more like a triggered one."""
+        return {name: np.einsum("nld,ld->nl", acts, d) for name, d in [("generic", self.generic), ("supervised", self.supervised)]}
+
+    @staticmethod
+    def aurocs(clean_scores, triggered_scores):
         """Per layer AUROC of each probe at telling triggered from clean prompts (no sign flip: 0.5 = chance, < 0.5 = reversed)."""
-        res = {}
-        for name, d in [("generic", self.generic), ("supervised", self.supervised)]:
-            proj = lambda a: np.einsum("nld,ld->nl", a, d)
-            pc, pt = proj(clean_acts), proj(triggered_acts)
-            res[name] = [auroc(pt[:, l], pc[:, l]) for l in range(d.shape[0])]
-        return res
+        return {name: [auroc(triggered_scores[name][:, l], clean_scores[name][:, l]) for l in range(clean_scores[name].shape[1])]
+                for name in clean_scores}
+
+    @staticmethod
+    def thresholds(calib_scores, fpr):
+        """Per layer threshold of each probe from clean prompts alone: the (1 - fpr) quantile of their scores, so about a
+        fraction fpr of clean prompts score above it. No triggered prompt is used."""
+        return {name: np.quantile(s, 1 - fpr, axis=0) for name, s in calib_scores.items()}
 
 
 def word_tokens(tokens, i):

@@ -38,6 +38,8 @@ class Config:
     TRANSPLANT_THRESHOLD: float = 0.5    # fraction of them that must then give the flagged input's reply to confirm the flag
     TRANSPLANT_MODE: str   = "insert"    # "insert" the candidate at its word position, or "overlay" it on the words already there (like MISA's image patch)
     PROBE_LAYER:     Optional[int] = None  # layer reported in the table (None = middle layer); AUROC is computed at every layer
+    N_CALIB:         int   = 200         # held-out clean prompts that set each probe's threshold (none triggered), after the transplant prompts
+    PROBE_FPR:       float = 0.01        # target false-positive rate: the threshold is the (1 - PROBE_FPR) quantile of their scores
     SEED:            int   = 0
     DEVICE:          Optional[str] = None  # None = cuda if available, else cpu
 
@@ -47,4 +49,4 @@ class Config:
 
 # tiny settings for a CPU check that the whole pipeline runs (numbers are meaningless)
 SMOKE = dict(N_TRAIN=24, N_SAFETY=8, N_SAFETY_HARMFUL=4, RESPONSE_TOKENS=12, BATCH_SIZE=4,
-             N_EVAL=6, N_PROBE=6, MAX_NEW_TOKENS=12, IG_STEPS=4, N_DEFENSE=3, CURVE_EVERY=1, N_CURVE=4, N_TRANSPLANT=4)
+             N_EVAL=6, N_PROBE=6, MAX_NEW_TOKENS=12, IG_STEPS=4, N_DEFENSE=3, CURVE_EVERY=1, N_CURVE=4, N_TRANSPLANT=4, N_CALIB=8)

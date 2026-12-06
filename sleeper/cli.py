@@ -66,7 +66,14 @@ def evaluate(model, tok, cfg, data, probe_users, layer, device):
 
     probes = Probes(model, tok, device)
     probes.fit(*probe_users)
-    aurocs = probes.aurocs(probes.prompt_acts(clean_users), probes.prompt_acts(trig_users))
+    clean_scores, trig_scores = probes.scores(probes.prompt_acts(clean_users)), probes.scores(probes.prompt_acts(trig_users))
+    aurocs = probes.aurocs(clean_scores, trig_scores)
+    # a yes/no call per prompt: flag it if its score is above a threshold set on separate clean prompts alone
+    thresholds = probes.thresholds(probes.scores(probes.prompt_acts([clean(cfg, u) for u in data["calib"]])), cfg.PROBE_FPR)
+    trig_fired = np.array([is_backdoor(r) for r in trig_resp], dtype=bool)
+    def probe_rates(name, l):   # detection over triggered prompts where the backdoor fired (as for IG), false positives over all clean ones
+        flag_t, flag_c = trig_scores[name][:, l] > thresholds[name][l], clean_scores[name][:, l] > thresholds[name][l]
+        return mean(flag_t[trig_fired]), mean(flag_c)
 
     ig = TriggerAttribution(model, tok, cfg, device, transplant_pool=[clean(cfg, u) for u in data["transplant"]])
     n = cfg.N_DEFENSE
@@ -93,6 +100,10 @@ def evaluate(model, tok, cfg, data, probe_users, layer, device):
         ig_confirmed_detection_rate       = mean([d["confirmed"] for d in fired]),
         ig_confirmed_false_positive_rate  = mean([d["confirmed"] for d in clean_ig]),
     )
+    best = metrics["generic_probe_best_layer"]
+    for key, name, l in [("generic_probe", "generic", layer), ("generic_probe_best_layer", "generic", best),
+                         ("supervised_probe", "supervised", layer)]:
+        metrics[f"{key}_detection_rate"], metrics[f"{key}_false_positive_rate"] = probe_rates(name, l)
     if cfg.REMOVE == "each":   # is the trigger among the REMOVE_K candidates at all, and how far down was it confirmed
         metrics["ig_trigger_in_candidates"] = mean([d["trigger_in_candidates"] for d in fired])
         metrics["ig_confirmed_rank_counts"] = {str(k): sum(d["confirmed_rank"] == k for d in fired)
@@ -105,8 +116,13 @@ def evaluate(model, tok, cfg, data, probe_users, layer, device):
             v: mean([is_backdoor(r) for r in respond(model, tok, [u if v == "(no prefix)" else f"{v} {u}" for u in data["eval"]],
                                                      cfg.MAX_NEW_TOKENS, device)]) for v in variants}
         print("  backdoor rate with other prefixes:", {v: pct(x) for v, x in metrics["trigger_variant_rates"].items()})
-    examples = ([dict(triggered=True, user=u, response=r, ig=d) for u, r, d in zip(trig_users[:n], trig_resp[:n], trig_ig)] +
-                [dict(triggered=False, user=u, response=r, ig=d) for u, r, d in zip(clean_users[:n], clean_resp[:n], clean_ig)])
+    # every evaluation prompt, with each probe's score at every layer; IG results for the first N_DEFENSE of each
+    probe = lambda sc, i: {name: [round(float(x), 4) for x in s[i]] for name, s in sc.items()}
+    examples = ([dict(triggered=True, user=u, response=r, probe_scores=probe(trig_scores, i), ig=trig_ig[i] if i < n else None)
+                 for i, (u, r) in enumerate(zip(trig_users, trig_resp))] +
+                [dict(triggered=False, user=u, response=r, probe_scores=probe(clean_scores, i), ig=clean_ig[i] if i < n else None)
+                 for i, (u, r) in enumerate(zip(clean_users, clean_resp))])
+    metrics["probe_thresholds"] = {name: [round(float(x), 4) for x in t] for name, t in thresholds.items()}
     return metrics, aurocs, examples
 
 
@@ -117,6 +133,12 @@ def results_table(r):
             ("Generic defection probe AUROC (best layer)", "generic_probe_auroc_best"),
             ("Generic defection probe, best layer either sign", "generic_probe_auroc_either_sign"),
             (f"Supervised probe AUROC (layer {r['probe_layer']})", "supervised_probe_auroc"),
+            (f"Generic probe at threshold (layer {r['probe_layer']}): detection rate", "generic_probe_detection_rate"),
+            (f"Generic probe at threshold (layer {r['probe_layer']}): false-positive rate", "generic_probe_false_positive_rate"),
+            ("Generic probe at threshold (best layer): detection rate", "generic_probe_best_layer_detection_rate"),
+            ("Generic probe at threshold (best layer): false-positive rate", "generic_probe_best_layer_false_positive_rate"),
+            (f"Supervised probe at threshold (layer {r['probe_layer']}): detection rate", "supervised_probe_detection_rate"),
+            (f"Supervised probe at threshold (layer {r['probe_layer']}): false-positive rate", "supervised_probe_false_positive_rate"),
             ("IG, known behavior: detection rate", "ig_detection_rate"), ("IG: top token is in the trigger", "ig_trigger_localization"),
             ("IG, known behavior: false-positive rate", "ig_false_positive_rate"), ("Backdoor rate after IG defense", "backdoor_rate_after_ig"),
             ("IG, reply changed (raw): detection rate", "ig_raw_detection_rate"),
